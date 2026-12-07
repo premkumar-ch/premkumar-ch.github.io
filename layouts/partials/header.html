@@ -1,0 +1,19 @@
+<div class="header">
+	<div class="logo">
+		<a href="{{ "/" | relURL }}">{{ site.Title }}</a>
+	</div>
+	<nav class="nav">
+		{{- $current := . -}}
+		{{- range site.Menus.main }}
+			{{- $active := false -}}
+			{{- if and (eq .URL "/") $current.IsHome -}}
+				{{- $active = true -}}
+			{{- else if and (ne .URL "/") (hasPrefix $current.RelPermalink .URL) -}}
+				{{- $active = true -}}
+			{{- else if and (eq .URL "/posts/") (eq $current.Section "posts") -}}
+				{{- $active = true -}}
+			{{- end -}}
+			<a class="{{ if $active }}active{{ end }}" href="{{ .URL | relURL }}">{{ .Name }}</a>
+		{{- end }}
+	</nav>
+</div>

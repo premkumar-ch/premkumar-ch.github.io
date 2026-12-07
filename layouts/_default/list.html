@@ -1,0 +1,45 @@
+{{- define "main" }}
+<div class="float-right subscribe">
+	<a href="{{ "index.xml" | relURL }}">RSS feed</a>
+</div>
+<h1 class="big">
+	{{- if eq .Kind "term" -}}
+		#{{ .Title }}
+	{{- else if eq .Section "posts" -}}
+		Blog
+	{{- else -}}
+		{{ .Title }}
+	{{- end -}}
+</h1>
+
+{{- with .Content }}
+<div class="content">
+	{{ . }}
+</div>
+<br />
+{{- end }}
+
+<div class="posts posts-blog">
+	{{- range .Paginator.Pages }}
+	<div class="post blurb">
+		<div class="post-header">
+			<div class="meta">
+				<div class="date">{{ .Date.Format "2 January 2006" }}</div>
+			</div>
+			<h3 class="title">
+				<a href="{{ .RelPermalink }}">{{ .Title }}</a>
+			</h3>
+		</div>
+		{{- with .Description }}
+		<div class="description">{{ . }}</div>
+		{{- else }}
+			{{- with .Summary }}
+			<div class="description">{{ . }}</div>
+			{{- end }}
+		{{- end }}
+	</div>
+	{{- end }}
+</div>
+
+{{- template "_internal/pagination.html" . }}
+{{- end }}

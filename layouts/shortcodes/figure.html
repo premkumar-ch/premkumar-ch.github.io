@@ -1,0 +1,9 @@
+<figure{{ with .Get "align" }} class="align-{{ . }}"{{ end }}>
+	<img src="{{ .Get "src" | relURL }}"
+		{{- with .Get "alt" }} alt="{{ . }}"{{ end }}
+		{{- with .Get "width" }} width="{{ . }}"{{ end }}
+		{{- with .Get "height" }} height="{{ . }}"{{ end }} />
+	{{- with .Get "caption" }}
+	<figcaption>{{ . | markdownify }}</figcaption>
+	{{- end }}
+</figure>

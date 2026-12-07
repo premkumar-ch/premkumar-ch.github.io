@@ -1,0 +1,30 @@
+{{- define "main" }}
+{{- if eq .Section "posts" }}
+<div class="float-right subscribe">
+	<a href="{{ "index.xml" | relURL }}">RSS feed</a>
+</div>
+{{- end }}
+
+<article class="post post-{{ .Section | default "page" }}">
+	<div class="mast">
+		{{- if and (not .Date.IsZero) (eq .Section "posts") }}
+		<p class="date">{{ .Date.Format "2 January 2006" }}</p>
+		{{- end }}
+		<h1 class="title">{{ .Title }}</h1>
+	</div>
+
+	<div class="content">
+		{{ .Content }}
+	</div>
+
+	{{- with .Params.tags }}
+	<div class="tags">
+		<ul class="flat">
+			{{- range . }}
+			<li><a href="{{ printf "/tags/%s/" (. | urlize) | relURL }}">{{ . }}</a></li>
+			{{- end }}
+		</ul>
+	</div>
+	{{- end }}
+</article>
+{{- end }}

@@ -1,26 +1,48 @@
 {{- define "main" }}
+{{- $photo := "" -}}
+{{- with site.Params.profileImage -}}
+	{{- if strings.HasPrefix . "http" -}}
+		{{- $photo = . -}}
+	{{- else if fileExists (printf "static%s" .) -}}
+		{{- $photo = (. | relURL) -}}
+	{{- end -}}
+{{- end -}}
+{{- if not $photo -}}
+	{{- range slice "/images/profile.jpg" "/images/profile.jpeg" "/images/profile.png" "/images/profile.webp" -}}
+		{{- if and (not $photo) (fileExists (printf "static%s" .)) -}}
+			{{- $photo = (. | relURL) -}}
+		{{- end -}}
+	{{- end -}}
+{{- end -}}
+{{- if not $photo -}}
+	{{- $photo = ("/images/profile-placeholder.svg" | relURL) -}}
+{{- end -}}
 
-{{- partial "index_profile.html" . }}
+<section class="home">
+	{{- with site.Params.slogan }}
+	<h2 class="slogan">{{ . }}</h2>
+	{{- end }}
 
-<article class="home">
-    <h2 class="home-heading">About</h2>
-    <div class="post-content">
-        {{ .Content }}
-    </div>
-</article>
+	<div class="photo">
+		<img src="{{ $photo }}" alt="{{ site.Params.profileAlt | default (printf "Photo of %s" site.Title) }}" />
+	</div>
 
-{{- with first 5 (where site.RegularPages "Section" "posts") }}
-<article class="home">
-    <h2 class="home-heading">Writing</h2>
-    <ul class="home-posts">
-        {{- range . }}
-        <li>
-            <a href="{{ .RelPermalink }}">{{ .Title }}</a>
-            <span class="home-post-date">{{ .Date.Format "2 January 2006" }}</span>
-        </li>
-        {{- end }}
-    </ul>
-</article>
+	<div class="bio half">
+		{{ .Content }}
+	</div>
+</section>
+
+{{- with first 10 (where site.RegularPages "Section" "posts") }}
+<section class="recent-posts">
+	<h2>Blog posts</h2>
+	<ul>
+		{{- range . }}
+		<li>
+			<span class="date">{{ .Date.Format "02 Jan 2006" }}</span>
+			<a href="{{ .RelPermalink }}">{{ .Title }}</a>
+		</li>
+		{{- end }}
+	</ul>
+</section>
 {{- end }}
-
 {{- end }}

@@ -1,27 +1,41 @@
 baseURL: "https://premkumar-ch.github.io/"
 languageCode: "en-us"
 title: "Prem Kumar"
-theme: "PaperMod"
+
+menu:
+  main:
+    - name: "Home"
+      url: "/"
+      weight: 1
+    - name: "Projects"
+      url: "/projects/"
+      weight: 2
+    - name: "Blog"
+      url: "/posts/"
+      weight: 3
 
 params:
   env: production
   author: "Prem Kumar"
   description: "Software Engineer · C++ · Systems · Graphics"
-  defaultTheme: "dark"
+  slogan: "Software Engineer / C++ / Systems / Graphics"
+  profileImage: "/images/profile.jpg"
+  profileAlt: "Photo of Prem Kumar"
+  github: "https://github.com/premkumar-ch"
 
-  # Single-page site: no theme chrome, no "back to top" button.
-  disableThemeToggle: true
-  disableScrollToTop: true
+markup:
+  highlight:
+    style: "github"
+    noClasses: true
+    guessSyntax: true
+  goldmark:
+    renderer:
+      unsafe: true
 
-  profileMode:
-    enabled: true
-    title: "Prem Kumar"
-    subtitle: "Software Engineer · C++ · Systems · Graphics"
-    imageUrl: "https://github.com/premkumar-ch.png"
-    imageTitle: "Prem Kumar"
-    imageWidth: 150
-    imageHeight: 150
-
-  socialIcons:
-    - name: github
-      url: "https://github.com/premkumar-ch"
+outputs:
+  home:
+    - HTML
+    - RSS
+  section:
+    - HTML
+    - RSS

@@ -1,0 +1,11 @@
+<ul class="github">
+	{{- range hugo.Data.projects }}
+	<li>
+		<div class="date">{{ .date }}</div>
+		<div class="name">
+			<a href="{{ .url }}" rel="noopener">{{ .name }}</a>
+		</div>
+		<div class="desc">{{ .desc }}</div>
+	</li>
+	{{- end }}
+</ul>

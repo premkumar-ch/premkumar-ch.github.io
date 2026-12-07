@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+	<channel>
+		<title>Graphics on Prem Kumar</title>
+		<link>http://localhost:1313/tags/graphics/</link>
+		<description>Recent content in Graphics on Prem Kumar</description>
+		<generator>Hugo</generator>
+		<language>en-us</language>
+		
+		
+		
+		
+			<lastBuildDate>Sun, 04 Oct 2026 00:00:00 +0000</lastBuildDate>
+		
+			<atom:link href="http://localhost:1313/tags/graphics/index.xml" rel="self" type="application/rss+xml" />
+			<item>
+				<title>What a Renderer Actually Does</title>
+				<link>http://localhost:1313/posts/what-a-renderer-actually-does/</link>
+				<pubDate>Sun, 04 Oct 2026 00:00:00 +0000</pubDate>
+				<guid>http://localhost:1313/posts/what-a-renderer-actually-does/</guid>
+				<description>&lt;p&gt;There is a question I wanted to answer properly, and I could not answer it by reading about graphics.&lt;/p&gt;&#xA;&lt;p&gt;&lt;strong&gt;How does a program turn a mathematical description of a 3D world into the pixels on my screen?&lt;/strong&gt;&lt;/p&gt;&#xA;&lt;p&gt;Not &amp;ldquo;how do I call the draw API&amp;rdquo;. I mean the whole chain, end to end. There is a sphere at &lt;code&gt;(0, -1, 3)&lt;/code&gt; with radius &lt;code&gt;1&lt;/code&gt;. There is a light at &lt;code&gt;(2, 1, 0)&lt;/code&gt;. And there are 480,000 little squares of memory that my monitor is supposed to show. Between those two facts there is a gap, and the gap is what most of graphics programming actually is.&lt;/p&gt;</description>
+			</item>
+	</channel>
+</rss>

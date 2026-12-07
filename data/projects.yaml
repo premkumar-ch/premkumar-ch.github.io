@@ -1,0 +1,29 @@
+- date: "Dec 2026"
+  name: "advent-of-code-2026"
+  url: "https://github.com/premkumar-ch/advent-of-code-2026"
+  desc: "My solutions to advent of code 2026 (Golang and some C++)."
+
+- date: "Oct 2026"
+  name: "ml-from-scratch"
+  url: "https://github.com/premkumar-ch/ml-from-scratch"
+  desc: "A collection of machine learning algorithms implemented from scratch using pure Python and math, without ML libraries."
+
+- date: "Jul 2026"
+  name: "cp-solutions"
+  url: "https://github.com/premkumar-ch/cp-solutions"
+  desc: "CP solutions."
+
+- date: "Jul 2026"
+  name: "image-processing"
+  url: "https://github.com/premkumar-ch/image-processing"
+  desc: "C++ repository on GitHub."
+
+- date: "Jun 2026"
+  name: "Rays.exe"
+  url: "https://github.com/premkumar-ch/Rays.exe"
+  desc: "A tiny ray tracer written from scratch in C++."
+
+- date: "May 2026"
+  name: "cpp-sphere"
+  url: "https://github.com/premkumar-ch/cpp-sphere"
+  desc: "A tutorial on how to write simple yet powerful C++."

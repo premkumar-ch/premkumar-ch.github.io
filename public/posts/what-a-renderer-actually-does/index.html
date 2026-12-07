@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><script src="/livereload.js?mindelay=10&amp;v=2&amp;port=1313&amp;path=livereload" data-no-instant defer></script>
+	<meta charset="utf-8" />
+	<title>What a Renderer Actually Does - Prem Kumar</title>
+	<meta name="title" content="What a Renderer Actually Does - Prem Kumar" />
+	<meta name="description" content="A ground-up introduction to computer graphics, built by writing a small CPU ray tracer in C&#43;&#43; — pixels, rays, intersections, normals, light, shadows, reflection, and the frame loop." />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<meta property="og:title" content="What a Renderer Actually Does" />
+	<meta property="og:description" content="A ground-up introduction to computer graphics, built by writing a small CPU ray tracer in C&#43;&#43; — pixels, rays, intersections, normals, light, shadows, reflection, and the frame loop." />
+	<meta property="og:type" content="article" />
+	<meta property="og:url" content="http://localhost:1313/posts/what-a-renderer-actually-does/" />
+
+	<link rel="preconnect" href="https://fonts.googleapis.com" />
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+	<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500&display=swap" rel="stylesheet" />
+	<link rel="stylesheet" type="text/css" media="screen" href="/css/style.min.2010783a2a58aa5d96a34f3b1dbefb5d2331ad0b0a358acb070c4c70b2b62f7c.css" integrity="sha256-IBB4OipYql2Wo087Hb77XSMxrQsKNYrLBwxMcLK2L3w=" />
+</head>
+<body>
+	<section class="container wrap"><div class="header">
+	<div class="logo">
+		<a href="/">Prem Kumar</a>
+	</div>
+	<nav class="nav"><a class="" href="/">Home</a><a class="" href="/projects/">Projects</a><a class="active" href="/posts/">Blog</a>
+	</nav>
+</div>
+
+
+		<div class="content">
+<div class="float-right subscribe">
+	<a href="/index.xml">RSS feed</a>
+</div>
+
+<article class="post post-posts">
+	<div class="mast">
+		<p class="date">4 October 2026</p>
+		<h1 class="title">What a Renderer Actually Does</h1>
+	</div>
+
+	<div class="content">
+		<p>There is a question I wanted to answer properly, and I could not answer it by reading about graphics.</p>
+<p><strong>How does a program turn a mathematical description of a 3D world into the pixels on my screen?</strong></p>
+<p>Not &ldquo;how do I call the draw API&rdquo;. I mean the whole chain, end to end. There is a sphere at <code>(0, -1, 3)</code> with radius <code>1</code>. There is a light at <code>(2, 1, 0)</code>. And there are 480,000 little squares of memory that my monitor is supposed to show. Between those two facts there is a gap, and the gap is what most of graphics programming actually is.</p>
+<p>So I closed it. The result is <a href="https://github.com/premkumar-ch/Rays.exe"><code>Rays.exe</code></a> — about 300 lines of C++ in a single file, no engine, no framework, SDL3 only so that I can fly a camera around the scene with WASD and the mouse.</p>
+<p>This article is the walk-through. I am writing it for the version of me that knew C++ and had never written a line of graphics code, because that is the person I was when I started, and the only way I know how to explain this is the way I had to learn it: slowly, from the pixel outwards.</p>
+<p>Everything quoted here is real code from <a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp"><code>RayTracer.cpp</code></a>.</p>
+<h2 id="the-image-is-the-program">The image is the program</h2>
+<p>Here is the thing that made graphics click for me, and it is almost disappointingly simple.</p>
+<p>An image is a grid. Not a compressed, clever, layered, scene-graph-having thing — a grid of numbers. <code>800 × 600</code> pixels, each pixel three integers, red, green, blue, somewhere between 0 and 255. That is the entire output. Everything else in this article exists to fill in those numbers.</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">struct</span> <span style="color:#1f2328">Color</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">int</span> r<span style="color:#1f2328">,</span> g<span style="color:#1f2328">,</span> b<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">};</span>
+</span></span></code></pre></div><p>That is my colour type. No HDR, no spectral rendering, no colour spaces. Three bytes. I promise that the entire visual ambition of this project fits inside those three integers.</p>
+<p>If the image is a grid, then rendering a frame is a loop. This is not a simplification, this is what the program does — <a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L238-L262"><code>get_curr_frame</code></a>, the function that draws one frame:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">int</span> x <span style="color:#0550ae">=</span> <span style="color:#0550ae">-</span>width <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span><span style="color:#1f2328">;</span> x <span style="color:#0550ae">&lt;</span> width <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span><span style="color:#1f2328">;</span> x<span style="color:#0550ae">++</span><span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">int</span> y <span style="color:#0550ae">=</span> <span style="color:#0550ae">-</span>height <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span><span style="color:#1f2328">;</span> y <span style="color:#0550ae">&lt;</span> height <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span><span style="color:#1f2328">;</span> y<span style="color:#0550ae">++</span><span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        Vec3 D <span style="color:#0550ae">=</span> normalize<span style="color:#1f2328">(</span>canvas_to_viewport<span style="color:#1f2328">(</span>x<span style="color:#1f2328">,</span> y<span style="color:#1f2328">));</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#57606a">// Apply camera rotation matrix/transformation to ray direction
+</span></span></span><span style="display:flex;"><span>        D <span style="color:#0550ae">=</span> rotate_vector<span style="color:#1f2328">(</span>D<span style="color:#1f2328">,</span> yaw<span style="color:#1f2328">,</span> pitch<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        Color c <span style="color:#0550ae">=</span> trace_ray<span style="color:#1f2328">(</span>camera<span style="color:#1f2328">,</span> D<span style="color:#1f2328">,</span> <span style="color:#0550ae">1.0f</span><span style="color:#1f2328">,</span> inf<span style="color:#1f2328">,</span> spheres<span style="color:#1f2328">,</span> lights<span style="color:#1f2328">,</span> <span style="color:#0550ae">3</span><span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>        put_pixel<span style="color:#1f2328">(</span>res<span style="color:#1f2328">,</span> x<span style="color:#1f2328">,</span> y<span style="color:#1f2328">,</span> c<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>Read it slowly. For every pixel, compute a colour, then store it. That is the whole contract. 480,000 iterations of &ldquo;decide what this pixel should be&rdquo;.</p>
+<p>So the first real idea of graphics programming is not geometry, not matrices, not shaders. It is this:</p>
+<blockquote>
+<p><strong>Rendering is the process of deciding what colour each pixel should be.</strong></p>
+</blockquote>
+<p>Everything else — cameras, intersections, lighting, shadows, reflection — exists only to help you answer that one question for one pixel. When I got comfortable with that framing, the rest stopped feeling like magic.</p>
+<p>One small but important detail lives in <code>put_pixel</code>, and it is the kind of thing that wastes an evening if nobody warns you:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">void</span> <span style="color:#6639ba">put_pixel</span><span style="color:#1f2328">(</span>vector<span style="color:#0550ae">&lt;</span>Color<span style="color:#0550ae">&gt;&amp;</span> res<span style="color:#1f2328">,</span> <span style="color:#cf222e">int</span> x<span style="color:#1f2328">,</span> <span style="color:#cf222e">int</span> y<span style="color:#1f2328">,</span> Color color<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">int</span> px <span style="color:#0550ae">=</span> x <span style="color:#0550ae">+</span> width <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">int</span> py <span style="color:#0550ae">=</span> height <span style="color:#0550ae">/</span> <span style="color:#0550ae">2</span> <span style="color:#0550ae">-</span> y <span style="color:#0550ae">-</span> <span style="color:#0550ae">1</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>px <span style="color:#0550ae">&lt;</span> <span style="color:#0550ae">0</span> <span style="color:#0550ae">||</span> px <span style="color:#0550ae">&gt;=</span> width <span style="color:#0550ae">||</span> py <span style="color:#0550ae">&lt;</span> <span style="color:#0550ae">0</span> <span style="color:#0550ae">||</span> py <span style="color:#0550ae">&gt;=</span> height<span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">return</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    res<span style="color:#1f2328">[</span>py <span style="color:#0550ae">*</span> width <span style="color:#0550ae">+</span> px<span style="color:#1f2328">]</span> <span style="color:#0550ae">=</span> color<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>Two coordinate systems are colliding here. My ray loop counts <code>y</code> <em>upwards</em>, because that is how I want to think about the world — up is positive. But an image buffer counts <code>y</code> <em>downwards</em>, because that is how rows are stored: row 0 is the top row. So the pixel row is <code>height / 2 - y - 1</code>. The <code>- 1</code> is the off-by-one that you only discover empirically, at 2 a.m., staring at a scene that is mirrored and one pixel off.</p>
+<p>I have since made this mistake in both directions on different projects. It is not a sign of carelessness. Coordinate conventions are not intuitive; they are conventions.</p>
+<h2 id="from-a-pixel-to-a-direction">From a pixel to a direction</h2>
+<p>I can loop over pixels, but a pixel is a flat 2D thing and my world is 3D. A pixel <code>(x, y)</code> does not mean anything until I decide <em>where in the world</em> that pixel is looking from, and in what direction.</p>
+<p>This is the job of the camera, and I did not want to build a camera class with matrices and quaternions before I understood what a camera <em>is</em> for this program. So I did the simplest possible thing: a floating viewport, one unit tall, sitting one unit in front of the origin.</p>
+<figure class="align-center">
+	<img src="/images/canvas-to-viewport.webp" alt="Notebook sketch of a two dimensional canvas with x and y axes, and a viewport rectangle of width vw and height vh floating a distance d in front of it along the z axis, joined by projection arrows" width="1600" height="695" />
+	<figcaption>The picture the next function is drawing from. The canvas is the flat grid of pixels — <code>x</code> across, <code>y</code> up. Floating in front of it, a distance <code>d</code> away along <code>z</code>, is the viewport: <code>vw</code> wide, <code>vh</code> tall. The arrows are the whole job — they show where a given <code>(x, y)</code> on the canvas lands on that rectangle. <code>vh</code> is <code>viewport_size</code>, <code>vw</code> is <code>viewport_width</code>, <code>d</code> is <code>projection_plane_d</code>.</figcaption>
+</figure>
+
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">float</span> viewport_size <span style="color:#0550ae">=</span> <span style="color:#0550ae">1.0f</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">float</span> projection_plane_d <span style="color:#0550ae">=</span> <span style="color:#0550ae">1.0f</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>Vec3 <span style="color:#6639ba">canvas_to_viewport</span><span style="color:#1f2328">(</span><span style="color:#cf222e">int</span> x<span style="color:#1f2328">,</span> <span style="color:#cf222e">int</span> y<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> viewport_width <span style="color:#0550ae">=</span> viewport_size <span style="color:#0550ae">*</span> <span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span><span style="color:#cf222e">float</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>width<span style="color:#1f2328">)</span> <span style="color:#0550ae">/</span> <span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span><span style="color:#cf222e">float</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>height<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        x <span style="color:#0550ae">*</span> viewport_width <span style="color:#0550ae">/</span> width<span style="color:#1f2328">,</span>
+</span></span><span style="display:flex;"><span>        y <span style="color:#0550ae">*</span> viewport_size <span style="color:#0550ae">/</span> height<span style="color:#1f2328">,</span>
+</span></span><span style="display:flex;"><span>        projection_plane_d
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">};</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>That is <a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L228-L236"><code>canvas_to_viewport</code></a>. Read it as a sentence: <em>take a pixel coordinate, scale it onto a viewport that is <code>viewport_size</code> units tall and proportionally wider, and push it one unit away from the camera.</em></p>
+<p>The camera sits at the origin and looks down <code>+z</code>. <code>forward</code> is <code>{0, 0, 1}</code> in the input code, and that is the same statement said differently.</p>
+<p>A few things worth noticing, because they are the whole geometry of the problem:</p>
+<ul>
+<li><strong>Aspect ratio.</strong> <code>viewport_width = viewport_size * width / height</code> = <code>1.0 * 800/600</code> ≈ <code>1.333</code>. A viewport that is 1.333 units wide and 1 unit tall has the same proportions as an 800×600 image. If I had not done this, circles would render as ellipses, and I would have spent an afternoon wondering whether my intersection math was wrong. It was not; my window was the wrong shape.</li>
+<li><strong>The <code>- 1</code> is gone.</strong> Note the x mapping is <code>x * viewport_width / width</code> with no half-width subtraction, because my loop already runs from <code>-width/2</code>. So the viewport spans roughly <code>x ∈ [-0.667, 0.667]</code>, <code>y ∈ [-0.5, 0.5]</code>, at <code>z = 1</code>.</li>
+<li><strong>It returns a point, not a direction.</strong> Yet I immediately call <code>normalize</code> on it in the render loop. That is the bridge to the next section.</li>
+</ul>
+<p>A pixel on my screen is now a point on an imaginary rectangle floating one unit in front of my eyes. The only thing missing is the line from my eye to that point.</p>
+<h2 id="what-is-a-ray">What is a ray?</h2>
+<p>So here is the entire idea, and it is the idea the whole project is built on. Instead of asking &ldquo;which object is at this pixel&rdquo;, I flip the question around: <strong>ask each pixel to shoot a line forwards and see what it runs into.</strong></p>
+<p>A line like that has a name: a ray. And it has the simplest possible description:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>P(t) = O + tD
+</span></span></code></pre></div><ul>
+<li><code>O</code> is the origin — where the ray starts. For a camera ray, that is the camera position.</li>
+<li><code>D</code> is the direction — the unit vector pointing where we are looking.</li>
+<li><code>t</code> is distance travelled. <code>t = 0</code> is the camera. <code>t = 1</code> is one unit away. <code>t = 7.3</code> is 7.3 units away.</li>
+</ul>
+<figure class="align-center">
+	<img src="/images/ray-and-sphere.webp" alt="Notebook sketch of a ray leaving an origin P0 at t = 0, running outward toward t = infinity, and meeting a sphere at a point P1" width="1400" height="1185" />
+	<figcaption>The sketch I drew while working this out. The ray starts at its origin <strong>P₀</strong> with <strong>t = 0</strong> and runs outward toward <strong>t = ∞</strong>. Where it first meets the sphere is <strong>P₁</strong>. The arrow off the surface is the normal at that point — which is the next thing I needed.</figcaption>
+</figure>
+
+<p>That is all a ray is. No more geometry than this, no special case for &ldquo;camera ray&rdquo; versus &ldquo;shadow ray&rdquo;. A starting point, a direction, and a dial for how far along it we are.</p>
+<p>The useful thing about this formula is not that it is elegant. It is that it turns a visual question into an arithmetic one. Instead of &ldquo;does this ray hit that sphere?&rdquo;, I can ask a question I know how to answer with numbers:</p>
+<blockquote>
+<p><strong>For which values of <code>t</code> does <code>P(t)</code> satisfy the equation of the sphere?</strong></p>
+</blockquote>
+<p>That reframing is the whole trick. Intersection becomes substitution, and substitution becomes algebra. If I can find the <code>t</code> values, I know exactly where I hit, how far away it is, and therefore what colour that pixel should be.</p>
+<p>And in the code, it is literally one line, in <a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L201-L223"><code>trace_ray</code></a>:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 P <span style="color:#0550ae">=</span> vec_add<span style="color:#1f2328">(</span>O<span style="color:#1f2328">,</span> vec_scale<span style="color:#1f2328">(</span>D<span style="color:#1f2328">,</span> closest_t<span style="color:#1f2328">));</span>
+</span></span></code></pre></div><p>Once I have the winning <code>t</code>, I have the point on the surface. That is the surface point. Everything from here — normals, lighting, shadows, reflections — is computed from this one <code>Vec3 P</code>.</p>
+<p>One more note about <code>D</code>. In the render loop I call <code>normalize</code> on the viewport point before tracing. Normalizing is not fussiness; it is what makes <code>t</code> mean <em>distance in world units</em>. If <code>D</code> were <code>{0.3, 0.1, 1.0}</code>, then <code>t</code> would be some arbitrary parameter and <code>t = 3</code> would not be three units away. After normalizing, <code>|D| = 1</code>, and <code>t</code> is genuinely a distance. That is why the directional light and the point light both normalize their directions before anything else happens with them.</p>
+<h2 id="does-this-ray-hit-that-sphere">&ldquo;Does this ray hit that sphere?&rdquo;</h2>
+<p>Now the fun part. Sphere intersection, from scratch, with the actual function from the repository.</p>
+<p>A sphere is the set of all points at distance <code>r</code> from its centre <code>C</code>. That is a <em>quadratic</em> description — it involves a square root — and it is one line of algebra:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>|P − C|² = r²
+</span></span></code></pre></div><p>A ray is <code>P(t) = O + tD</code>. So substitute one into the other and I want to know: for which <code>t</code> is the ray&rsquo;s position exactly <code>r</code> away from the centre?</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>|(O + tD) − C|² = r²
+</span></span></code></pre></div><p>Let me name the vector from the sphere&rsquo;s centre to the ray&rsquo;s origin, because it appears three times and deserves a name. The code calls it <code>CO</code> — the vector from <code>C</code> to <code>O</code>:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 CO <span style="color:#0550ae">=</span> vec_sub<span style="color:#1f2328">(</span>O<span style="color:#1f2328">,</span> s<span style="color:#1f2328">.</span>center<span style="color:#1f2328">);</span>
+</span></span></code></pre></div><p>Now expand. <code>(CO + tD)·(CO + tD)</code> is a dot product of a sum with itself, and dot products expand:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>(CO + tD)·(CO + tD) = CO·CO + 2t(CO·D) + t²(D·D)
+</span></span></code></pre></div><p>So my equation becomes:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>t²(D·D) + 2t(CO·D) + (CO·CO) − r² = 0
+</span></span></code></pre></div><p>There is the quadratic. And it had to appear: I substituted a linear expression (the ray) into a quadratic one (the sphere), so I got a quadratic in <code>t</code>. A line can cut a sphere in two places, which is exactly what &ldquo;two roots&rdquo; means geometrically — and, not coincidentally, a ray can also graze the surface and hit it once, which is what a repeated root means.</p>
+<p>Now compare that equation with the standard form <code>at² + bt + c = 0</code> and read off the coefficients:</p>
+<ul>
+<li><code>a = D·D</code></li>
+<li><code>b = 2(CO·D)</code></li>
+<li><code>c = CO·CO − r²</code></li>
+</ul>
+<p>That is the entire function:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>pair<span style="color:#0550ae">&lt;</span><span style="color:#cf222e">float</span><span style="color:#1f2328">,</span> <span style="color:#cf222e">float</span><span style="color:#0550ae">&gt;</span> intersect_ray<span style="color:#1f2328">(</span>Vec3 O<span style="color:#1f2328">,</span> Vec3 D<span style="color:#1f2328">,</span> <span style="color:#cf222e">const</span> Sphere<span style="color:#0550ae">&amp;</span> s<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    Vec3 CO <span style="color:#0550ae">=</span> vec_sub<span style="color:#1f2328">(</span>O<span style="color:#1f2328">,</span> s<span style="color:#1f2328">.</span>center<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> a <span style="color:#0550ae">=</span> dot<span style="color:#1f2328">(</span>D<span style="color:#1f2328">,</span> D<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> b <span style="color:#0550ae">=</span> <span style="color:#0550ae">2.0f</span> <span style="color:#0550ae">*</span> dot<span style="color:#1f2328">(</span>CO<span style="color:#1f2328">,</span> D<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> c <span style="color:#0550ae">=</span> dot<span style="color:#1f2328">(</span>CO<span style="color:#1f2328">,</span> CO<span style="color:#1f2328">)</span> <span style="color:#0550ae">-</span> s<span style="color:#1f2328">.</span>radius <span style="color:#0550ae">*</span> s<span style="color:#1f2328">.</span>radius<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> disc <span style="color:#0550ae">=</span> b <span style="color:#0550ae">*</span> b <span style="color:#0550ae">-</span> <span style="color:#0550ae">4.0f</span> <span style="color:#0550ae">*</span> a <span style="color:#0550ae">*</span> c<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>disc <span style="color:#0550ae">&lt;</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span> inf<span style="color:#1f2328">,</span> inf <span style="color:#1f2328">};</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> root <span style="color:#0550ae">=</span> sqrt<span style="color:#1f2328">(</span>disc<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> t1 <span style="color:#0550ae">=</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">-</span>b <span style="color:#0550ae">-</span> root<span style="color:#1f2328">)</span> <span style="color:#0550ae">/</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">2.0f</span> <span style="color:#0550ae">*</span> a<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> t2 <span style="color:#0550ae">=</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">-</span>b <span style="color:#0550ae">+</span> root<span style="color:#1f2328">)</span> <span style="color:#0550ae">/</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">2.0f</span> <span style="color:#0550ae">*</span> a<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span> t1<span style="color:#1f2328">,</span> t2 <span style="color:#1f2328">};</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>(<a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L122-L137">source</a>)</p>
+<p>Line by line, and I want to be honest about which lines are the interesting ones:</p>
+<ul>
+<li><code>disc = b*b - 4*a*c</code> is the discriminant, <code>b² − 4ac</code>. <strong>If it is negative, the square root is not real, so there is no point on the ray that lies on the sphere. No hit.</strong> This is the single most important line in the function: it is where &ldquo;does this ray hit this object?&rdquo; gets its answer. I return <code>{ inf, inf }</code> as a sentinel meaning &ldquo;no hit&rdquo;, which is the tiniest possible lie the type system lets me tell — <code>inf</code> is a <code>float</code>, so I cannot return &ldquo;nothing&rdquo;, but any comparison against it will fail, which is all the caller needs.</li>
+<li>The two roots are the two possible intersection distances, and because <code>root</code> is non-negative, <code>t1 ≤ t2</code> always. <code>t1</code> is the <strong>near</strong> hit, <code>t2</code> the far one (think: the near and far side of the sphere). If you are inside the sphere, <code>t1</code> is negative and <code>t2</code> is positive — the code does not care, and that is worth knowing about later.</li>
+<li><code>a = dot(D, D)</code> is <em>not</em> hardcoded to 1, even though <code>D</code> is normalized everywhere I call this. Keeping the general form costs one multiply and means the function is correct for any direction vector, including the <code>-D</code> I hand to reflections.</li>
+</ul>
+<h3 id="choosing-the-closest-hit">Choosing the closest hit</h3>
+<p><code>intersect_ray</code> answers &ldquo;does this ray hit <em>this</em> sphere&rdquo;. Rendering needs &ldquo;does this ray hit <em>anything</em>, and what is the closest thing it hits?&rdquo; That is <a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L139-L158"><code>closest_intersection</code></a>, and its logic is a <code>for</code> loop over the scene keeping the best candidate so far:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>pair<span style="color:#0550ae">&lt;</span>Sphere<span style="color:#0550ae">*</span><span style="color:#1f2328">,</span> <span style="color:#cf222e">float</span><span style="color:#0550ae">&gt;</span> closest_intersection<span style="color:#1f2328">(</span>Vec3 O<span style="color:#1f2328">,</span> Vec3 D<span style="color:#1f2328">,</span> <span style="color:#cf222e">float</span> t_min<span style="color:#1f2328">,</span> <span style="color:#cf222e">float</span> t_max<span style="color:#1f2328">,</span> vector<span style="color:#0550ae">&lt;</span>Sphere<span style="color:#0550ae">&gt;&amp;</span> spheres<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> closest_t <span style="color:#0550ae">=</span> inf<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    Sphere<span style="color:#0550ae">*</span> closest_sphere <span style="color:#0550ae">=</span> <span style="color:#cf222e">nullptr</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">auto</span><span style="color:#0550ae">&amp;</span> <span style="color:#900;font-weight:bold">sphere</span> <span style="color:#1f2328">:</span> spheres<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">auto</span> t <span style="color:#0550ae">=</span> intersect_ray<span style="color:#1f2328">(</span>O<span style="color:#1f2328">,</span> D<span style="color:#1f2328">,</span> sphere<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>t<span style="color:#1f2328">.</span>first <span style="color:#0550ae">&gt;=</span> t_min <span style="color:#0550ae">&amp;&amp;</span> t<span style="color:#1f2328">.</span>first <span style="color:#0550ae">&lt;=</span> t_max <span style="color:#0550ae">&amp;&amp;</span> t<span style="color:#1f2328">.</span>first <span style="color:#0550ae">&lt;</span> closest_t<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>            closest_t <span style="color:#0550ae">=</span> t<span style="color:#1f2328">.</span>first<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>            closest_sphere <span style="color:#0550ae">=</span> <span style="color:#0550ae">&amp;</span>sphere<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>t<span style="color:#1f2328">.</span>second <span style="color:#0550ae">&gt;=</span> t_min <span style="color:#0550ae">&amp;&amp;</span> t<span style="color:#1f2328">.</span>second <span style="color:#0550ae">&lt;=</span> t_max <span style="color:#0550ae">&amp;&amp;</span> t<span style="color:#1f2328">.</span>second <span style="color:#0550ae">&lt;</span> closest_t<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>            closest_t <span style="color:#0550ae">=</span> t<span style="color:#1f2328">.</span>second<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>            closest_sphere <span style="color:#0550ae">=</span> <span style="color:#0550ae">&amp;</span>sphere<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span> closest_sphere<span style="color:#1f2328">,</span> closest_t <span style="color:#1f2328">};</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>The two <code>if</code> blocks are the same test applied to each root, because each sphere has up to two candidate hits and both are worth considering.</p>
+<p><code>t_min</code> and <code>t_max</code> are the parts I underestimated while writing this. They are not book-keeping; they are what stop the renderer from shooting itself in the foot:</p>
+<ul>
+<li>The camera ray is traced with <code>t_min = 1.0f</code>, so the renderer cannot detect a sphere that the camera is sitting inside of, right at <code>t = 0</code>.</li>
+<li>A reflection ray starts at <code>P</code>, which is <em>on</em> a sphere. With <code>t_min = 0.0f</code> that sphere would immediately report a hit at <code>t ≈ 0</code> and reflect the pixel forever. So every secondary ray in this renderer starts at <code>0.001f</code> — an epsilon, a tiny nudge along the ray to escape the surface it was born on.</li>
+</ul>
+<p>So the signature of a ray in this renderer is really <code>(origin, direction, t_min, t_max)</code>, and I now think of <code>t_min</code>/<code>t_max</code> as <em>where this ray is allowed to exist</em>. The point light uses exactly that trick for shadows, which I will come back to.</p>
+<h2 id="we-have-a-renderer">We have a renderer</h2>
+<p>Here is the part where it clicked for me. Put the pieces together and look at what they form:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>pixel
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>camera ray            (canvas_to_viewport + normalize)
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>ray-object test       (closest_intersection over every sphere)
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>closest object        (smallest t that is not the camera&#39;s own foot)
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>surface point         (P = O + tD)
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>colour                (surface colour × how much light reaches it)
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>pixel
+</span></span></code></pre></div><p>That is a renderer. Not a good one, not a fast one — a <em>real</em> one. The whole of ray-based rendering is that pipeline, and every &ldquo;advanced&rdquo; feature is an elaboration of one of those arrows.</p>
+<p>I want to be precise about why that is such a strange sentence to read. In software, we are used to abstraction hiding work: you call <code>sort(v)</code> and you do not think about merges. Here, the opposite is true. There is no hidden machinery at all. The image is <em>literally</em> the result of 480,000 independent questions, each one a handful of floating-point operations on a few dozen instructions. Once I accepted that the top of the call stack is the bottom of the abstraction stack, graphics stopped feeling like magic and started feeling like arithmetic.</p>
+<p>The pixel that misses everything becomes black:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>closest <span style="color:#0550ae">==</span> <span style="color:#cf222e">nullptr</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span> <span style="color:#1f2328">};</span>
+</span></span></code></pre></div><p><code>{0, 0, 0}</code> is the entire concept of &ldquo;background&rdquo;. Nothing drew it; nothing is there; the ray simply left and never came back, so the pixel stays black.</p>
+<h2 id="normals-which-way-is-the-surface-facing">Normals: which way is the surface facing?</h2>
+<p>Right now I can tell <em>where</em> I hit a sphere. To light it, I need to know <em>which way the surface is facing</em> at that point. That direction is the <strong>normal</strong>: a unit vector perpendicular to the surface, pointing outward.</p>
+<p>Why does orientation matter? Because of how light behaves. A sheet of paper lit from the front is bright; the same sheet lit from behind is dark. Light is not a property of a surface alone, it is an interaction between a surface and a direction. The normal is how the surface tells the lighting code which way it is facing.</p>
+<p>For a sphere, the normal is free. The outward direction at a surface point is just &ldquo;from the centre to the point&rdquo;, so:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 N <span style="color:#0550ae">=</span> normalize<span style="color:#1f2328">(</span>vec_sub<span style="color:#1f2328">(</span>P<span style="color:#1f2328">,</span> closest<span style="color:#0550ae">-&gt;</span>center<span style="color:#1f2328">));</span>
+</span></span></code></pre></div><p>That is the whole normal computation — no interpolation, no extra data stored per sphere, nothing. A sphere is radially symmetric, so the geometry hands you the normal for free. This is one of the reasons spheres are the first thing everyone renders, and it is worth knowing that they are <em>unusually</em> convenient rather than representative.</p>
+<h2 id="lighting">Lighting</h2>
+<p>Now I can make a pixel a colour. <code>ComputeLighting</code> accumulates how much light reaches a surface point, and the surface colour is that light times the material colour.</p>
+<p>Three kinds of light, one enum:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">enum</span> <span style="color:#cf222e">class</span> <span style="color:#1f2328">LIGHT_TYPE</span> <span style="color:#1f2328">{</span> ambient<span style="color:#1f2328">,</span> directional<span style="color:#1f2328">,</span> point <span style="color:#1f2328">};</span>
+</span></span></code></pre></div><p>and this is the scene I render, straight from the repository:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>vector<span style="color:#0550ae">&lt;</span>Light<span style="color:#0550ae">&gt;</span> lights <span style="color:#0550ae">=</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">{</span> LIGHT_TYPE<span style="color:#0550ae">::</span>ambient<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.2f</span><span style="color:#1f2328">,</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">},</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">}</span> <span style="color:#1f2328">},</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">{</span> LIGHT_TYPE<span style="color:#0550ae">::</span>point<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.6f</span><span style="color:#1f2328">,</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">2</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">1</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">},</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">}</span> <span style="color:#1f2328">},</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">{</span> LIGHT_TYPE<span style="color:#0550ae">::</span>directional<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.2f</span><span style="color:#1f2328">,</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">},</span> <span style="color:#1f2328">{</span><span style="color:#0550ae">1</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">4</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">4</span><span style="color:#1f2328">}</span> <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">};</span>
+</span></span></code></pre></div><p>The function is long enough to be worth reading in pieces. First, the accumulation and the ambient case:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">float</span> intensity <span style="color:#0550ae">=</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">auto</span><span style="color:#0550ae">&amp;</span> <span style="color:#900;font-weight:bold">light</span> <span style="color:#1f2328">:</span> lights<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>light<span style="color:#1f2328">.</span>type <span style="color:#0550ae">==</span> LIGHT_TYPE<span style="color:#0550ae">::</span>ambient<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        intensity <span style="color:#0550ae">+=</span> light<span style="color:#1f2328">.</span>intensity<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">continue</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>Ambient light is the &ldquo;how much can I see even in the dark&rdquo; term. It has no direction and no position, so there is nothing to compute against a normal: every surface receives it equally. That is also why it is the reason shadows in this renderer are dark grey rather than pure black — the shadowed side of the red sphere still gets the 0.2 ambient.</p>
+<p>Then the two directional lights, distinguished only by how they build the vector <code>L</code> towards the light and how far the light is considered to be:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 L<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">float</span> t_max<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>light<span style="color:#1f2328">.</span>type <span style="color:#0550ae">==</span> LIGHT_TYPE<span style="color:#0550ae">::</span>point<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    L <span style="color:#0550ae">=</span> vec_sub<span style="color:#1f2328">(</span>light<span style="color:#1f2328">.</span>position<span style="color:#1f2328">,</span> P<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> distance_to_light <span style="color:#0550ae">=</span> length<span style="color:#1f2328">(</span>L<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>distance_to_light <span style="color:#0550ae">==</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">continue</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    L <span style="color:#0550ae">=</span> normalize<span style="color:#1f2328">(</span>L<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    t_max <span style="color:#0550ae">=</span> distance_to_light<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">else</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    L <span style="color:#0550ae">=</span> normalize<span style="color:#1f2328">(</span>light<span style="color:#1f2328">.</span>direction<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    t_max <span style="color:#0550ae">=</span> inf<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><ul>
+<li>A <strong>point light</strong> lives at a position. The direction to it depends on where the surface point is, so <code>L</code> must be recomputed per surface point: from <code>P</code> towards <code>light.position</code>, normalized. Because it is a real light at a real place, it can be <em>blocked</em> by things in between — and <code>t_max = distance_to_light</code> says exactly how far the shadow ray needs to travel to reach it.</li>
+<li>A <strong>directional light</strong> is infinitely far away, like the sun. Its direction is the same everywhere, so I can normalize it once and reuse it for every point in the image. Nothing finite can get between the surface and the sun in a way I care to model, so <code>t_max = inf</code>.</li>
+</ul>
+<p>That is the entire difference between them, and it is three lines. Point lights are directional lights with a position and a finite distance. That kind of collapse — &ldquo;the complicated case is the simple case plus one detail&rdquo; — is extremely common in graphics, and it is usually a good sign that you have found the real shape of the problem.</p>
+<p>Now the diffuse term, the actual physics-flavoured bit:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">float</span> n_dot_l <span style="color:#0550ae">=</span> dot<span style="color:#1f2328">(</span>N<span style="color:#1f2328">,</span> L<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>n_dot_l <span style="color:#0550ae">&gt;</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>    intensity <span style="color:#0550ae">+=</span> light<span style="color:#1f2328">.</span>intensity <span style="color:#0550ae">*</span> n_dot_l<span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p><code>N</code> is the surface normal, <code>L</code> points towards the light, and <code>dot(N, L)</code> is the cosine of the angle between them. That single number is doing all the work:</p>
+<ul>
+<li>Surface facing the light squarely → <code>N·L</code> close to <code>1</code> → bright.</li>
+<li>Surface at a grazing angle → <code>N·L</code> close to <code>0</code> → dark. This falloff is what makes a sphere look round instead of like a flat disc.</li>
+<li>Surface facing <em>away</em> → <code>N·L</code> negative → <code>if (n_dot_l &gt; 0.0f)</code> skips it entirely, so a light does not illuminate the back of a surface.</li>
+</ul>
+<p>This is the Lambertian model, and it is the oldest trick in lighting: brightness is proportional to the cosine of the angle to the light. No normals, no convincing spheres. Just a dot product.</p>
+<p>The last line is a guard rail rather than a feature:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">return</span> <span style="color:#6639ba">min</span><span style="color:#1f2328">(</span>intensity<span style="color:#1f2328">,</span> <span style="color:#0550ae">1.0f</span><span style="color:#1f2328">);</span>
+</span></span></code></pre></div><p>Sum every light&rsquo;s contribution, then clamp to 1. Slightly inelegant — a single very bright light will flatten the others out — but it means I can think in terms of a 0..1 light budget, and the colour multiplication cannot overflow.</p>
+<p>One deliberate simplification worth flagging, because it will bite anyone who copies this: <strong>the point light has no distance falloff.</strong> A real point light dims as <code>1/d²</code> as you move away from it. Here, intensity <code>0.6</code> is <code>0.6</code> whether the light is one unit away or ten. That makes the scene read as slightly flat, and it is the first thing I would change. I left it out on purpose: I wanted to be able to say that every visual difference I could see came from a specific piece of maths I understood, and not from attenuation I had skimmed.</p>
+<p>So a lit pixel is just multiplication:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 P <span style="color:#0550ae">=</span> vec_add<span style="color:#1f2328">(</span>O<span style="color:#1f2328">,</span> vec_scale<span style="color:#1f2328">(</span>D<span style="color:#1f2328">,</span> closest_t<span style="color:#1f2328">));</span>
+</span></span><span style="display:flex;"><span>Vec3 N <span style="color:#0550ae">=</span> normalize<span style="color:#1f2328">(</span>vec_sub<span style="color:#1f2328">(</span>P<span style="color:#1f2328">,</span> closest<span style="color:#0550ae">-&gt;</span>center<span style="color:#1f2328">));</span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">float</span> light <span style="color:#0550ae">=</span> ComputeLighting<span style="color:#1f2328">(</span>P<span style="color:#1f2328">,</span> N<span style="color:#1f2328">,</span> lights<span style="color:#1f2328">,</span> spheres<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>Color local_color <span style="color:#0550ae">=</span> closest<span style="color:#0550ae">-&gt;</span>color <span style="color:#0550ae">*</span> light<span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p>Surface colour times light amount. Multiply <code>{255, 0, 0}</code> by <code>0.45</code> and you get a dark red — which is exactly the kind of thing that is easy to get wrong and impossible to get wrong by accident, because the multiplication is done per channel with a clamp:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Color <span style="color:#cf222e">operator</span><span style="color:#0550ae">*</span><span style="color:#1f2328">(</span>Color c<span style="color:#1f2328">,</span> <span style="color:#cf222e">float</span> intensity<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        clamp<span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span><span style="color:#cf222e">int</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>c<span style="color:#1f2328">.</span>r <span style="color:#0550ae">*</span> intensity<span style="color:#1f2328">),</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">255</span><span style="color:#1f2328">),</span>
+</span></span><span style="display:flex;"><span>        clamp<span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span><span style="color:#cf222e">int</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>c<span style="color:#1f2328">.</span>g <span style="color:#0550ae">*</span> intensity<span style="color:#1f2328">),</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">255</span><span style="color:#1f2328">),</span>
+</span></span><span style="display:flex;"><span>        clamp<span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span><span style="color:#cf222e">int</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>c<span style="color:#1f2328">.</span>b <span style="color:#0550ae">*</span> intensity<span style="color:#1f2328">),</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">255</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">};</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><h2 id="shadows-are-one-more-ray">Shadows are one more ray</h2>
+<p>This is my favourite part of the whole project, because the cost is one extra ray and the payoff is an entire visual dimension.</p>
+<p>Once I have a surface point <code>P</code> and I know where the light is, the question &ldquo;is this point lit?&rdquo; has an obvious geometric answer: shoot a ray from <code>P</code> towards the light and see whether it hits anything on the way. If it does, the light is behind that object, so this point is in shadow.</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">auto</span> shadow <span style="color:#0550ae">=</span> closest_intersection<span style="color:#1f2328">(</span>P<span style="color:#1f2328">,</span> L<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.001f</span><span style="color:#1f2328">,</span> t_max<span style="color:#1f2328">,</span> spheres<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>shadow<span style="color:#1f2328">.</span>first <span style="color:#0550ae">!=</span> <span style="color:#cf222e">nullptr</span><span style="color:#1f2328">)</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">continue</span><span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p>Three lines. No shadow volumes, no shadow maps, no second render pass. <code>continue</code> means &ldquo;this light contributes nothing here&rdquo;, and the point keeps whatever ambient it had.</p>
+<p>Two details in that call are doing real work:</p>
+<ul>
+<li><strong><code>0.001f</code> again.</strong> The shadow ray starts exactly on the surface we are shading. Without the epsilon, the sphere we are standing on would block its own light and the entire sphere would be uniformly shadowed. Every hard-coded magic number in a renderer is some version of this problem.</li>
+<li><strong><code>t_max</code> is the clever one.</strong> For a point light, <code>t_max</code> is the distance from <code>P</code> to the light. For a directional light it is <code>inf</code>. That single parameter is what makes one shadow test correct for both light types: the ray is allowed to travel <em>only as far as the light is</em>, so a sphere <em>behind</em> the light cannot cast a shadow on <code>P</code>. Getting that wrong is a classic bug — shadows that appear in front of objects, or a sphere shadowing itself from a light that is nowhere near it.</li>
+</ul>
+<figure class="align-center">
+	<img src="/images/point-light-shadow.webp" alt="Notebook sketch of a point light with a sphere between it and a surface, casting a patch of shadow on the ground" width="1400" height="1185" />
+	<figcaption>This is the idea I was scribbling on the page next to it: a point light, a sphere sitting between the light and the ground, and the patch behind the sphere that never sees the light. The edge of that patch is not a special computation — it is the ray drawn from a surface point towards the light, stopping at the sphere.</figcaption>
+</figure>
+
+<p>Look again at what just happened. I already had a function that casts a ray and reports what it hits. I reused it, unchanged, with different parameters, and got shadows. That is the real lesson of this section, and it generalises far beyond ray tracing:</p>
+<blockquote>
+<p><strong>Shadows are not a lighting feature. Shadows are the same visibility query, asked a second time from a different origin.</strong></p>
+</blockquote>
+<p>Hard shadows, incidentally, are what you get when you ask exactly one question per light per point. Real shadows have soft, grey penumbras because the sun is an extended source, not a point; simulating that means sampling many directions per light, which is a doorway into the next section.</p>
+<h2 id="reflection-is-the-same-ray-again">Reflection is the same ray again</h2>
+<p>A mirror works because of a specific geometric fact: the angle at which a ray hits a surface equals the angle at which it leaves. Reflect a ray about the surface normal and you have the mirror direction.</p>
+<p>The vector formula is short, and it is in the file:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 <span style="color:#6639ba">reflect_ray</span><span style="color:#1f2328">(</span>Vec3 R<span style="color:#1f2328">,</span> Vec3 N<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">return</span> vec_sub<span style="color:#1f2328">(</span>vec_scale<span style="color:#1f2328">(</span>N<span style="color:#1f2328">,</span> <span style="color:#0550ae">2.0f</span> <span style="color:#0550ae">*</span> dot<span style="color:#1f2328">(</span>N<span style="color:#1f2328">,</span> R<span style="color:#1f2328">)),</span> R<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>which is <code>R' = 2(N·R)N − R</code>. <code>2(N·R)N</code> is twice the projection of the incoming ray onto the normal, and subtracting <code>R</code> flips it to the other side of the normal. There is a nice geometric way to see it: if you reflect the <em>normal</em> about the ray instead, you get the same vector, and that version looks like a hinge folding across the ray. Either picture works; I drew it on paper about four times before it stuck.</p>
+<p>The only subtlety is the sign. <code>R</code> must be the direction the ray was <em>travelling</em>, so at the call site I pass the negation of the incoming direction:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 reflected_ray <span style="color:#0550ae">=</span> reflect_ray<span style="color:#1f2328">(</span><span style="color:#0550ae">-</span>D<span style="color:#1f2328">,</span> N<span style="color:#1f2328">);</span>
+</span></span></code></pre></div><p>And now the good part. A reflected ray is a ray. I already have a function that casts a ray and returns a colour. So:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 reflected_ray <span style="color:#0550ae">=</span> reflect_ray<span style="color:#1f2328">(</span><span style="color:#0550ae">-</span>D<span style="color:#1f2328">,</span> N<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>Color reflected_color <span style="color:#0550ae">=</span> trace_ray<span style="color:#1f2328">(</span>P<span style="color:#1f2328">,</span> reflected_ray<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.001f</span><span style="color:#1f2328">,</span> inf<span style="color:#1f2328">,</span> spheres<span style="color:#1f2328">,</span> lights<span style="color:#1f2328">,</span> recursion_depth <span style="color:#0550ae">-</span> <span style="color:#0550ae">1</span><span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">return</span> local_color <span style="color:#0550ae">*</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">1.0f</span> <span style="color:#0550ae">-</span> r<span style="color:#1f2328">)</span> <span style="color:#0550ae">+</span> reflected_color <span style="color:#0550ae">*</span> r<span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p>(<a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L201-L223"><code>trace_ray</code></a>)</p>
+<p><code>trace_ray</code> calling <code>trace_ray</code> is recursion, and it does something a single ray never could:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>camera ray
+</span></span><span style="display:flex;"><span>    ↓
+</span></span><span style="display:flex;"><span>object          → surface colour + shading
+</span></span><span style="display:flex;"><span>    ↓
+</span></span><span style="display:flex;"><span>reflected ray
+</span></span><span style="display:flex;"><span>    ↓
+</span></span><span style="display:flex;"><span>another object  → surface colour + shading
+</span></span><span style="display:flex;"><span>    ↓
+</span></span><span style="display:flex;"><span>reflected ray
+</span></span><span style="display:flex;"><span>    ↓
+</span></span><span style="display:flex;"><span>... and so on, until the depth budget runs out
+</span></span></code></pre></div><p>The second sphere in that chain is <em>not in the original scene description of what the pixel should look like</em>. Nothing told the renderer to draw it. It appears because the maths produced another ray, and that ray happened to hit something. Reflections, and the reason mirrors in ray tracers look &ldquo;real&rdquo;, fall out of that.</p>
+<p>Two details keep this from blowing up:</p>
+<ul>
+<li><code>recursion_depth</code>, passed as <code>3</code> from the render loop, decremented on every bounce. Without it, a ray bouncing between two mirrored spheres would recurse until the stack died.</li>
+<li><code>r</code> is a per-sphere reflectivity, clamped to 0..1, and the final colour is a <strong>blend</strong>, not a replacement: <code>local_color * (1.0f - r) + reflected_color * r</code>. A sphere with <code>r = 0.4</code> shows 40% reflection and 60% its own colour. That single line is the difference between a mirror and a shiny surface, and it is also the difference between a reflection that looks like a light bulb and one that looks like polished metal.</li>
+</ul>
+<p>In the current scene, each sphere declares its own reflectivity — <code>0.2</code>, <code>0.4</code>, <code>0.3</code> — and the floor <code>0.5</code>. So the red sphere mostly looks red with a faint sheen, and the floor is half mirror, which is why you can see the spheres sitting on it. Change <code>r</code> to <code>1.0f</code> and the sphere becomes a perfect mirror. That is the whole material model of this renderer, and it is one float per object.</p>
+<h2 id="where-the-time-goes">Where the time goes</h2>
+<p>I want to talk about performance, because it is the part of graphics that genuinely changed how I think about code.</p>
+<p>Ray tracing is conceptually cheap. Every pixel is independent. Every intersection is a few dozen floating-point operations. And yet the moment I added reflections and shadows, the frame time went from &ldquo;instant&rdquo; to &ldquo;visible&rdquo;, and the cause is multiplication.</p>
+<p>Let me count honestly, using this renderer:</p>
+<ul>
+<li>480,000 pixels, one camera ray each.</li>
+<li>Each camera ray tests 4 spheres, each with up to 2 roots: cheap.</li>
+<li>At every hit, <code>ComputeLighting</code> casts a shadow ray per non-ambient light — 2 lights here — and each shadow ray scans all 4 spheres again.</li>
+<li>At every hit, a reflective surface spawns a whole new ray, and <em>that</em> ray pays the full cost again, including its own lighting and its own shadow rays. The render loop passes a recursion budget of <code>3</code>, so a single pixel can trace a chain of four rays: the camera ray plus three bounces.</li>
+</ul>
+<p>So the cost is roughly <code>pixels × objects × bounces × lights</code>, and every factor is a multiplier. The scene here is 4 spheres and it runs fine. Make it 4,000 spheres — a real scene, a forest, a city — and the linear scan in <code>closest_intersection</code> turns into the entire cost of your frame.</p>
+<p>That is the real shape of the problem: <strong>graphics programming is not only about making an image correct, it is about making the computation finish before the next frame is due.</strong> Correctness is the easy half. I have never once had a bug where the maths was subtly wrong and the image was mysteriously slow; slowness has a cause you can point at, and it is almost always &ldquo;you are doing this work more times than you need to&rdquo;.</p>
+<p>This is also where the field opens up, and I want to show the path rather than the destination. The obvious next move, staring at that <code>for (auto&amp; sphere : spheres)</code> loop, is to stop testing every object and instead ask <em>which objects could this ray possibly reach?</em> — a <strong>bounding volume hierarchy</strong>, a tree of nested boxes that says &ldquo;nothing in here is anywhere near you, skip the whole subtree&rdquo;. Replacing the linear scan with a BVH traversal is usually the single biggest win available in a CPU ray tracer, and it is a data-structure problem wearing a graphics costume.</p>
+<p>From there, the paths branch:</p>
+<ul>
+<li><strong>SIMD.</strong> Every intersection is the same sequence of float operations on independent data. Four or eight spheres at a time is a straightforward restructure of <code>intersect_ray</code>.</li>
+<li><strong>Multithreading.</strong> Pixels share nothing. There is no shared state to protect between pixel 12,000 and pixel 12,001 — this is the textbook <em>embarrassingly parallel</em> problem, and a thread pool over rows of the image is almost embarrassingly easy.</li>
+<li><strong>The GPU.</strong> All of the above is asking &ldquo;how do I make the CPU faster&rdquo;, when the real answer is &ldquo;do it somewhere with thousands of cores&rdquo;. The same <code>trace_ray</code> translates almost line for line into a compute shader — Vulkan, OpenGL, or DirectX, with the maths unchanged. This project is, almost literally, a compute shader that happens to run on a CPU.</li>
+<li><strong>Rasterization</strong>, which is the other great approach to the same problem and the reason GPUs are shaped the way they are: instead of asking each pixel what it sees, transform each triangle and figure out which pixels it covers. Enormously faster, and unable to do reflections without extra work.</li>
+<li><strong>Path tracing</strong>, which is what my renderer is one deterministic sample away from being. Right now I ask one question per pixel and take the answer. Path tracing asks <em>many</em> random questions per pixel — randomly chosen light paths, randomly chosen reflection directions — and averages thousands of frames together. Swap the single shadow ray for many, and hard shadows turn into soft ones for free. Swap the single mirror direction for a random one around the normal, and sharp reflections turn into rough metal. Same function, different statistics.</li>
+</ul>
+<p>I have not implemented any of that yet, and I do not think I ever will in this repository. But I understand now <em>why</em> those techniques exist, which is a much more durable thing than knowing their names.</p>
+<h2 id="from-an-image-to-a-loop">From an image to a loop</h2>
+<p>Until recently, this program produced one image and exited. That is a perfectly good way to learn the maths, and it is worth resisting the urge to add interactivity before the image is interesting — a moving camera over a boring image teaches you nothing.</p>
+<p>Then I ported it to SDL3 and the nature of the problem changed completely.</p>
+<p>The difference is this: previously the renderer ran once, top to bottom, and the answer appeared. Now there is no &ldquo;the answer&rdquo;. There is only &ldquo;the answer for this camera position at this moment&rdquo;, and the moment has already passed by the time you read it. So the program becomes a loop:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>input
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>update camera
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>render scene
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>display frame
+</span></span><span style="display:flex;"><span>   ↓
+</span></span><span style="display:flex;"><span>repeat, forever
+</span></span></code></pre></div><p>That is the real-time graphics contract, and it is where the &ldquo;graphics&rdquo; part stops being geometry and starts being systems programming. Let me show the loop as it exists in the repository, because each piece answers a specific worry I had.</p>
+<p><strong>Timing.</strong> Anything per-frame must be scaled by how much time has passed, or the game will run at different speeds on different machines:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">auto</span> current_time <span style="color:#0550ae">=</span> chrono<span style="color:#0550ae">::</span>steady_clock<span style="color:#0550ae">::</span>now<span style="color:#1f2328">();</span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">float</span> delta_time <span style="color:#0550ae">=</span> chrono<span style="color:#0550ae">::</span>duration<span style="color:#0550ae">&lt;</span><span style="color:#cf222e">float</span><span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>current_time <span style="color:#0550ae">-</span> previous_time<span style="color:#1f2328">).</span>count<span style="color:#1f2328">();</span>
+</span></span><span style="display:flex;"><span>previous_time <span style="color:#0550ae">=</span> current_time<span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p>and then, per frame, once I know how long the frame is:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">float</span> movement <span style="color:#0550ae">=</span> speed <span style="color:#0550ae">*</span> delta_time<span style="color:#1f2328">;</span>
+</span></span></code></pre></div><p>Three world units per second, whatever the frame rate. Note what <code>chrono</code> is <em>not</em> used for here: I have not instrumented the renderer to measure how long a frame takes to compute. I use it only to make movement frame-rate independent. Profiling is a thing I should do and have not done.</p>
+<p><strong>Input.</strong> Two different APIs, because mouse and keyboard are different kinds of problem:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>event<span style="color:#1f2328">.</span>type <span style="color:#0550ae">==</span> SDL_EVENT_MOUSE_MOTION<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> dx <span style="color:#0550ae">=</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">float</span><span style="color:#1f2328">)</span>event<span style="color:#1f2328">.</span>motion<span style="color:#1f2328">.</span>xrel<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">float</span> dy <span style="color:#0550ae">=</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">float</span><span style="color:#1f2328">)</span>event<span style="color:#1f2328">.</span>motion<span style="color:#1f2328">.</span>yrel<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    yaw <span style="color:#0550ae">+=</span> dx <span style="color:#0550ae">*</span> sensitivity<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    pitch <span style="color:#0550ae">+=</span> dy <span style="color:#0550ae">*</span> sensitivity<span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>pitch <span style="color:#0550ae">&gt;</span> <span style="color:#0550ae">89.0f</span><span style="color:#1f2328">)</span>  pitch <span style="color:#0550ae">=</span> <span style="color:#0550ae">89.0f</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>pitch <span style="color:#0550ae">&lt;</span> <span style="color:#0550ae">-</span><span style="color:#0550ae">89.0f</span><span style="color:#1f2328">)</span> pitch <span style="color:#0550ae">=</span> <span style="color:#0550ae">-</span><span style="color:#0550ae">89.0f</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    needs_render <span style="color:#0550ae">=</span> <span style="color:#6639ba">true</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>The mouse gives me <em>relative</em> motion — how far it moved since last time, not where it is — and I had to ask for that explicitly:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>SDL_SetWindowRelativeMouseMode<span style="color:#1f2328">(</span>window<span style="color:#1f2328">,</span> <span style="color:#6639ba">true</span><span style="color:#1f2328">);</span>
+</span></span></code></pre></div><p>Relative mode is what makes mouse-look work at all: with absolute positions the cursor would hit the edge of the window and you would stop turning. Accumulating <code>xrel</code> into <code>yaw</code> and <code>yrel</code> into <code>pitch</code> means the mouse is not a thing in the world, it is a rate of change of orientation. The <code>±89°</code> clamp on pitch exists because at <code>90°</code> the yaw axis degenerates and the view flips over — the graphics version of the gimbal lock that wrecks naive Euler-angle camera code.</p>
+<p>Keyboard works differently: it is a <em>state</em>, not an event, so I poll it every frame instead of waiting to be told something happened:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">const</span> <span style="color:#cf222e">bool</span><span style="color:#0550ae">*</span> keyboard <span style="color:#0550ae">=</span> SDL_GetKeyboardState<span style="color:#1f2328">(</span><span style="color:#cf222e">nullptr</span><span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>keyboard<span style="color:#1f2328">[</span>SDL_SCANCODE_W<span style="color:#1f2328">])</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    camera <span style="color:#0550ae">=</span> vec_add<span style="color:#1f2328">(</span>camera<span style="color:#1f2328">,</span> vec_scale<span style="color:#1f2328">(</span>forward<span style="color:#1f2328">,</span> movement<span style="color:#1f2328">));</span>
+</span></span><span style="display:flex;"><span>    needs_render <span style="color:#0550ae">=</span> <span style="color:#6639ba">true</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>(That is <code>const bool*</code> rather than SDL2&rsquo;s <code>const Uint8*</code> — one of the small API changes in SDL3 that you meet as a compile error.)</p>
+<p>The bit I got wrong first, and which is worth stealing: <strong>movement must be relative to where you are looking.</strong> My first version moved along world axes, so pressing W walked you in a straight global line regardless of where you had turned the camera. The fix is to rotate the movement basis by yaw:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span>Vec3 forward <span style="color:#0550ae">=</span> rotate_vector<span style="color:#1f2328">({</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">1.0f</span> <span style="color:#1f2328">},</span> yaw<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>Vec3 right <span style="color:#0550ae">=</span> rotate_vector<span style="color:#1f2328">({</span> <span style="color:#0550ae">1.0f</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">0.0f</span> <span style="color:#1f2328">},</span> yaw<span style="color:#1f2328">,</span> <span style="color:#0550ae">0.0f</span><span style="color:#1f2328">);</span>
+</span></span></code></pre></div><p>WASD now means &ldquo;forward and right <em>from my point of view</em>&rdquo;, which is what a player expects. And note the yaw rotation function is the same <code>rotate_vector</code> used for rays, reused for input — the same maths, different question.</p>
+<p><strong>Presentation.</strong> The render target is a plain <code>vector&lt;Color&gt;</code>, and getting it on screen means pushing those bytes into a texture. SDL3 gives you a raw pointer and a pitch, and you write memory directly:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">auto</span><span style="color:#0550ae">*</span> pixel_buffer <span style="color:#0550ae">=</span> <span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span>Uint8<span style="color:#0550ae">*&gt;</span><span style="color:#1f2328">(</span>pixels<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">int</span> y <span style="color:#0550ae">=</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">;</span> y <span style="color:#0550ae">&lt;</span> height<span style="color:#1f2328">;</span> y<span style="color:#0550ae">++</span><span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">auto</span><span style="color:#0550ae">*</span> row <span style="color:#0550ae">=</span> <span style="color:#cf222e">reinterpret_cast</span><span style="color:#0550ae">&lt;</span>Uint32<span style="color:#0550ae">*&gt;</span><span style="color:#1f2328">(</span>pixel_buffer <span style="color:#0550ae">+</span> y <span style="color:#0550ae">*</span> pitch<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    <span style="color:#cf222e">for</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">int</span> x <span style="color:#0550ae">=</span> <span style="color:#0550ae">0</span><span style="color:#1f2328">;</span> x <span style="color:#0550ae">&lt;</span> width<span style="color:#1f2328">;</span> x<span style="color:#0550ae">++</span><span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#cf222e">const</span> Color<span style="color:#0550ae">&amp;</span> color <span style="color:#0550ae">=</span> image<span style="color:#1f2328">[</span>y <span style="color:#0550ae">*</span> width <span style="color:#0550ae">+</span> x<span style="color:#1f2328">];</span>
+</span></span><span style="display:flex;"><span>        row<span style="color:#1f2328">[</span>x<span style="color:#1f2328">]</span> <span style="color:#0550ae">=</span> <span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span>Uint32<span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>color<span style="color:#1f2328">.</span>r<span style="color:#1f2328">)</span> <span style="color:#0550ae">&lt;&lt;</span> <span style="color:#0550ae">24</span><span style="color:#1f2328">)</span> <span style="color:#0550ae">|</span>
+</span></span><span style="display:flex;"><span>            <span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span>Uint32<span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>color<span style="color:#1f2328">.</span>g<span style="color:#1f2328">)</span> <span style="color:#0550ae">&lt;&lt;</span> <span style="color:#0550ae">16</span><span style="color:#1f2328">)</span> <span style="color:#0550ae">|</span>
+</span></span><span style="display:flex;"><span>            <span style="color:#1f2328">(</span><span style="color:#cf222e">static_cast</span><span style="color:#0550ae">&lt;</span>Uint32<span style="color:#0550ae">&gt;</span><span style="color:#1f2328">(</span>color<span style="color:#1f2328">.</span>b<span style="color:#1f2328">)</span> <span style="color:#0550ae">&lt;&lt;</span> <span style="color:#0550ae">8</span><span style="color:#1f2328">)</span> <span style="color:#0550ae">|</span>
+</span></span><span style="display:flex;"><span>            <span style="color:#0550ae">255</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#1f2328">}</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p>RGBA8888 means four bytes per pixel in memory in R, G, B, A order, so one 32-bit store per pixel packs the colour exactly. <code>pitch</code> is the row stride in bytes and may include padding, which is why you must offset by <code>y * pitch</code> rather than assuming rows are contiguous. This is the moment where graphics programming stops being abstract and starts being memory: a <code>Color</code> struct in a vector is not an image until somebody writes those bytes into a buffer the GPU will read.</p>
+<p>And a small SDL3 gotcha that is still in the source as a comment, because I would hit it again:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#57606a">// FIX: In SDL3, SDL_LockTexture returns true on success, false on failure
+</span></span></span><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span><span style="color:#0550ae">!</span>SDL_LockTexture<span style="color:#1f2328">(</span>texture<span style="color:#1f2328">,</span> <span style="color:#cf222e">nullptr</span><span style="color:#1f2328">,</span> <span style="color:#0550ae">&amp;</span>pixels<span style="color:#1f2328">,</span> <span style="color:#0550ae">&amp;</span>pitch<span style="color:#1f2328">))</span> <span style="color:#1f2328">{</span>
+</span></span></code></pre></div><p>SDL2 returned an error code; SDL3 returns a bool. Porting code between them is mostly this.</p>
+<p><strong>The dirty flag.</strong> The last piece is the one I like most, because it is a tiny decision with a real lesson in it:</p>
+<div class="highlight"><pre tabindex="0" style="background-color:#f7f7f7;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-cpp" data-lang="cpp"><span style="display:flex;"><span><span style="color:#cf222e">if</span> <span style="color:#1f2328">(</span>needs_render<span style="color:#1f2328">)</span> <span style="color:#1f2328">{</span>
+</span></span><span style="display:flex;"><span>    get_curr_frame<span style="color:#1f2328">(</span>image<span style="color:#1f2328">,</span> camera<span style="color:#1f2328">,</span> yaw<span style="color:#1f2328">,</span> pitch<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    fill_texture<span style="color:#1f2328">(</span>texture<span style="color:#1f2328">,</span> image<span style="color:#1f2328">);</span>
+</span></span><span style="display:flex;"><span>    needs_render <span style="color:#0550ae">=</span> <span style="color:#6639ba">false</span><span style="color:#1f2328">;</span>
+</span></span><span style="display:flex;"><span><span style="color:#1f2328">}</span>
+</span></span></code></pre></div><p><code>needs_render</code> is set by any input, and cleared after a frame is computed. If nothing moved, the renderer does <em>no work at all</em> — the loop keeps presenting the same texture. An entire CPU ray tracer costs literally nothing while the mouse is still.</p>
+<p>This is not an optimization I would ship in a real engine, and that is the point: it is the smallest possible demonstration that rendering is a function of state, and that you decide when to recompute it. Real engines render continuously because their worlds animate on their own — a flag, a particle, a light that flickers — and this scene has none of those, so nothing would ever change. The moment something animates by itself, &ldquo;render on change&rdquo; becomes &ldquo;render every frame&rdquo;, and that transition is where real-time graphics actually begins.</p>
+<p>There is a second reason the dirty flag matters, and it is the one that made the interactive version feel instantly different. When I moved from a single render to a loop, I stopped being able to ignore the frame budget: I could see, with my own eyes, that dragging the mouse re-renders the whole image while holding it still costs nothing. That feedback is what turns performance from an abstraction into something you notice. I do not think I would have cared about the linear scan in <code>closest_intersection</code> as much if I had never watched the cost of a frame change under my hands.</p>
+<h2 id="what-this-renderer-is-not">What this renderer is not</h2>
+<p>I want to be accurate about the edges of this project, because a ray tracer blog post that oversells itself is not useful to anyone.</p>
+<ul>
+<li><strong>The camera is not a real camera.</strong> <code>rotate_vector</code> is applied to ray <em>directions only</em>; the spheres never move. So looking around rotates the world around you rather than turning your head in it. It behaves correctly as long as the camera stays near the origin, which is exactly where I leave it.</li>
+<li><strong>One ray per pixel.</strong> No jitter, no supersampling — so no antialiasing, and the silhouettes are visibly stair-stepped. This is the first thing I would fix, and the fix is conceptually trivial: take several rays per pixel with small offsets and average them.</li>
+<li><strong>Hard shadows, mirror reflections only.</strong> No roughness, no refraction, no subsurface, no textures or UVs, no tone mapping or gamma correction. Colours are 8-bit integers multiplied in whatever space they happen to be in; a real pipeline would light in linear space and convert to sRGB at the end, and would use floating point HDR values instead of <code>int</code>.</li>
+<li><strong>No spatial acceleration, no threads.</strong> Every ray scans every sphere. Fine at four spheres; hopeless at four thousand.</li>
+<li><strong>The &ldquo;floor&rdquo; is a sphere.</strong> <code>{{0, -5001, 0}, 5000, ...}</code> is a sphere of radius 5000 whose top surface sits at <code>y = -1</code> — close enough to a plane that you cannot tell, which is a genuinely useful trick (approximate a flat plane with an enormous sphere) and also a confession that I never implemented plane intersection.</li>
+<li><strong>The scene is rebuilt every frame.</strong> <code>get_curr_frame</code> constructs a fresh <code>vector&lt;Sphere&gt;</code> and <code>vector&lt;Light&gt;</code> on every render. It is the most obvious thing to fix and I have left it, because I would rather have a visible inefficiency I understand than a hidden one I do not.</li>
+</ul>
+<p>None of these are limitations I regret. The renderer does exactly one thing — decide a colour per pixel by tracing rays — and it does it with no abstractions in the way.</p>
+<h2 id="a-map-of-the-file">A map of the file</h2>
+<p>If you want to read the code alongside this, the whole project is one file and it is ordered roughly the way the ideas above arrived:</p>
+<table>
+	<thead>
+			<tr>
+					<th>What it does</th>
+					<th>Where</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><code>Vec3</code>, <code>Color</code>, <code>Sphere</code>, <code>Light</code> types</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L20-L40">L20–40</a></td>
+			</tr>
+			<tr>
+					<td>Vector helpers, <code>reflect_ray</code>, <code>rotate_vector</code></td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L42-L110">L42–110</a></td>
+			</tr>
+			<tr>
+					<td><code>put_pixel</code> — screen ↔ image coordinates</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L112-L120">L112–120</a></td>
+			</tr>
+			<tr>
+					<td><code>intersect_ray</code> — the quadratic</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L122-L137">L122–137</a></td>
+			</tr>
+			<tr>
+					<td><code>closest_intersection</code> — pick the nearest hit</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L139-L158">L139–158</a></td>
+			</tr>
+			<tr>
+					<td><code>ComputeLighting</code> — ambient, point, directional, shadows</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L160-L199">L160–199</a></td>
+			</tr>
+			<tr>
+					<td><code>trace_ray</code> — normals, shading, recursion</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L201-L223">L201–223</a></td>
+			</tr>
+			<tr>
+					<td><code>canvas_to_viewport</code> + the scene + the pixel loop</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L228-L262">L228–262</a></td>
+			</tr>
+			<tr>
+					<td><code>fill_texture</code> — image bytes into an SDL texture</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L264-L289">L264–289</a></td>
+			</tr>
+			<tr>
+					<td><code>main</code> — window, input loop, WASD, frame presentation</td>
+					<td><a href="https://github.com/premkumar-ch/Rays.exe/blob/main/RayTracer.cpp#L291-L401">L291–401</a></td>
+			</tr>
+	</tbody>
+</table>
+<p>Read it top to bottom on a quiet afternoon and you can reconstruct the whole article from the source.</p>
+<h2 id="the-bigger-picture">The bigger picture</h2>
+<p>A modern graphics engine — the kind that renders a film, or a game that runs at 144 frames per second — looks, from the outside, like an incomprehensible wall of abstractions. Layers upon layers: scenes, materials, pipelines, render graphs, shader compilers, temporal accumulation, dozens of megabytes of code hiding behind a <code>draw()</code> call.</p>
+<p>And when you strip it away, the bottom is remarkably small. At the lowest level, a renderer is still manipulating:</p>
+<ul>
+<li>numbers, and vectors of numbers</li>
+<li>geometry, and the rules for intersecting it</li>
+<li>memory, laid out so the hardware can read it efficiently</li>
+<li>pixels, one colour at a time</li>
+<li>and algorithms, deciding what to compute and what to skip</li>
+</ul>
+<p>Everything above that line is engineering: abstraction, ergonomics, performance, tooling, parallelism — all of it real and all of it necessary, and none of it magic. The abstractions are load-bearing, but they are not <em>fundamental</em>. Underneath, someone is deciding a colour for a pixel, the same way they have been since 1968.</p>
+<p>That is what <code>Rays.exe</code> is for. It is not a production renderer and it was never meant to be one — it has no acceleration structure, no materials to speak of, no antialiasing, and it will not render anything interesting in under a second. But I built every part of it from arithmetic, and I can explain any line in it.</p>
+<p>The point was never the image. The point was to find out what was actually happening under the abstractions — and to discover, once the trigonometry stopped being frightening, that graphics programming is not a separate subject at all. It is linear algebra, memory layout, and a very long argument about how much of it you can afford to compute before the frame is due.</p>
+<p>That is worth understanding, and it turns out to be a surprisingly short distance from where I started.</p>
+<p>Source, build instructions and controls: <a href="https://github.com/premkumar-ch/Rays.exe"><code>github.com/premkumar-ch/Rays.exe</code></a></p>
+
+	</div>
+	<div class="tags">
+		<ul class="flat">
+			<li><a href="/tags/graphics/">graphics</a></li>
+			<li><a href="/tags/ray-tracing/">ray-tracing</a></li>
+			<li><a href="/tags/cpp/">cpp</a></li>
+		</ul>
+	</div>
+</article>
+		</div>
+	</section><footer class="footer">
+	Prem Kumar &copy; 2026.
+		&middot; <a href="https://github.com/premkumar-ch" rel="noopener">GitHub</a>
+	&middot; <a href="/index.xml">RSS</a>
+</footer>
+
+</body>
+</html>
